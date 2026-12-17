@@ -1,0 +1,17 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Overview" description="A calmer place for your family's prescriptions and lab reports." cover>
+  <h1 class="sr">Family medical locker</h1>
+  {!Astro.locals.supabase && <p class="notice cover-note">Connect your Supabase project to start saving reports. <a href="/setup/">Follow the setup steps &rarr;</a></p>}
+  <a class="face" href="/family/" aria-label="Open the medical records binder" aria-current="page">
+    <span class="plate">
+      <span class="eyebrow">Private &middot; Family records</span>
+      <span class="ttl">MEDICAL RECORDS</span>
+      <span class="eyebrow">Care chart</span>
+      <span class="penned">The family chart</span>
+    </span>
+    <span class="open-hint">Open the binder &rarr;</span>
+  </a>
+</Layout>

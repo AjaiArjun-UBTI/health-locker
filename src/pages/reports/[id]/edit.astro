@@ -1,0 +1,60 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import { errorMessage, getReport, listMembers, updateReport } from '../../../lib/locker';
+import { InputError, isUuid, readForm, REPORT_TYPES } from '../../../lib/validation';
+import type { Member, Report } from '../../../lib/database';
+
+const { supabase, user } = Astro.locals;
+if (!supabase || !user) return Astro.redirect('/login/', 303);
+const id = Astro.params.id ?? '';
+if (!isUuid(id)) return new Response('Report not found.', { status: 404 });
+let error = '';
+let report: Report | null = null;
+let members: Member[] = [];
+try {
+  report = await getReport(supabase, id);
+  if (!report) return new Response('Report not found in your locker.', { status: 404 });
+  members = await listMembers(supabase);
+  if (Astro.request.method === 'POST') {
+    const form = await readForm(Astro.request);
+    const personId = await updateReport(supabase, id, form);
+    return Astro.redirect(`/reports/?person=${personId}&updated=1`, 303);
+  }
+} catch (cause) {
+  error = errorMessage(cause);
+  Astro.response.status = cause instanceof InputError ? 400 : 503;
+}
+---
+
+<Layout title="Edit report" description="Change the person, date, or type of a report.">
+  <a class="lnk back" href="/reports/">&larr; Back to reports</a>
+  <div class="head"><div><span class="crumb"><b>Reports</b> &rsaquo; Edit</span><h1 class="title">Edit report details</h1></div><span class="stamp">FORM 02</span></div>
+  {report && <p class="note tight">{report.file_name}. The document itself cannot be changed; delete and upload again to replace it.</p>}
+  {error && <p class="notice error" role="alert">{error}</p>}
+  {report && (
+    <form method="post" aria-label="Edit report">
+      <div class="sec"><b>1</b><span>Patient</span></div>
+      <div class="chks">
+        {members.map((member) => (
+          <label class="chk">
+            <input type="radio" name="person" value={member.id} checked={member.id === report!.person_id} required />
+            <span class="cb"><svg class="mk" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M3 13 C6 15 8 18 10 21 C13 13 17 7 22 3"></path></svg></span>{member.name}
+          </label>
+        ))}
+      </div>
+      <div class="sec"><b>2</b><span>Details</span></div>
+      <div class="row narrow">
+        <label class="box"><small>Report date</small><input class="ln typed" id="report-date" name="date" type="date" value={report.report_date} min="0001-01-01" max="9999-12-31" required /></label>
+      </div>
+      <div class="chks">
+        {Object.entries(REPORT_TYPES).map(([value, label]) => (
+          <label class="chk">
+            <input type="radio" name="type" value={value} checked={report!.report_type === value} required />
+            <span class="cb"><svg class="mk" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M3 13 C6 15 8 18 10 21 C13 13 17 7 22 3"></path></svg></span>{label}
+          </label>
+        ))}
+      </div>
+      <div class="acts" style="margin-top:22px"><button class="btn pri" type="submit">Save changes</button><a class="btn" href="/reports/">Cancel</a></div>
+    </form>
+  )}
+</Layout>

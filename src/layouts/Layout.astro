@@ -1,0 +1,124 @@
+---
+import '@fontsource/caveat/500.css';
+import '@fontsource/courier-prime/400.css';
+import '@fontsource/courier-prime/700.css';
+import '@fontsource/dm-sans/400.css';
+import '@fontsource/dm-sans/700.css';
+import '../styles/global.css';
+import { errorMessage, listMembers } from '../lib/locker';
+import type { Member } from '../lib/database';
+
+interface Props {
+  title: string;
+  description: string;
+  cover?: boolean;
+}
+
+const { title, description, cover = false } = Astro.props;
+const path = Astro.url.pathname.replace(/\/+$/, '') || '/';
+const person = Astro.url.searchParams.get('person') ?? '';
+const adding = path === '/family' && Astro.url.searchParams.has('add');
+const section = path === '/family' ? 'family' : path === '/reports' || path.startsWith('/reports/') || path === '/upload' ? 'reports' : path === '/login' ? 'account' : '';
+const sections = [
+  { id: 'family', label: 'Overview', href: '/family/', tone: 'd0', page: '1' },
+  { id: 'reports', label: 'Reports', href: '/reports/', tone: 'd1', page: '2' },
+  { id: 'account', label: 'Account', href: '/login/', tone: 'd3', page: '3' },
+];
+const pageNo = sections.find((item) => item.id === section)?.page ?? '1';
+
+let members: Member[] = [];
+let membersError = '';
+if (Astro.locals.supabase && Astro.locals.user) {
+  try {
+    members = await listMembers(Astro.locals.supabase);
+  } catch (cause) {
+    membersError = errorMessage(cause);
+  }
+}
+
+const tabBase = path === '/upload' ? '/upload/' : section === 'reports' ? '/reports/' : '/family/';
+const personTabs = [
+  { label: 'All', href: tabBase, sel: !cover && !adding && !person },
+  ...members.map((member) => ({ label: member.name, href: `${tabBase}?person=${member.id}`, sel: !cover && !adding && person === member.id })),
+  { label: '+ Add person', href: '/family/?add=1', sel: adding },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/locker.svg" />
+    <title>{title} | Family medical locker</title>
+    <script is:inline>
+      try {
+        if (localStorage.getItem('locker-theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    {cover ? (
+      <span class="hintbar">Click the cover, or any tab, to open the binder</span>
+    ) : (
+      <a class="close" href="/">&larr; Close binder</a>
+    )}
+    <div class="shell">
+      <div class="body">
+        <div class="spine" aria-hidden="true">{!cover && <><i></i><i></i><i></i></>}</div>
+        <main class="main" id="main" tabindex="-1">
+          <span class="cap">{section === 'account' ? 'Settings' : 'Patient'}</span>
+          <nav class="ptabs" aria-label="Patients">
+            {section === 'account' ? (
+              <span class="ptab sel">Account &amp; preferences</span>
+            ) : (
+              personTabs.map((tab) => (
+                <a class={tab.sel ? 'ptab sel' : 'ptab'} href={tab.href} aria-current={tab.sel ? 'true' : undefined}>{tab.label}</a>
+              ))
+            )}
+          </nav>
+          {cover ? (
+            <slot />
+          ) : (
+            <section class="sheet" aria-label={title}>
+              <div class="paper">
+                {membersError && <p class="notice error" role="alert">{membersError}</p>}
+                <slot />
+                <div class="gap"></div>
+                <p class="pgno"><span>FAMILY MEDICAL LOCKER</span><span>PRIVATE CHART</span><span>PAGE {pageNo}</span></p>
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+      <nav class="nav" aria-label="Sections">
+        <span class="cap">Section</span>
+        {sections.map((item) => (
+          <a
+            class:list={['navbtn', item.tone, { cur: item.id === section, last: item.id === 'account' }]}
+            href={item.href}
+            aria-current={item.id === section ? 'page' : undefined}
+          >{item.label}</a>
+        ))}
+      </nav>
+    </div>
+    <p class="footnote"><span>A little more organised. A little less to carry.</span><a href="/setup/">Supabase setup &amp; privacy notes</a></p>
+    <script is:inline>
+      const current = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+      const buttons = document.querySelectorAll('[data-theme-set]');
+      const sync = () => buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeSet === current())));
+      buttons.forEach((button) => {
+        button.addEventListener('click', () => {
+          if (button.dataset.themeSet === 'dark') document.documentElement.dataset.theme = 'dark';
+          else delete document.documentElement.dataset.theme;
+          try { localStorage.setItem('locker-theme', button.dataset.themeSet); } catch {}
+          sync();
+        });
+      });
+      sync();
+      document.querySelectorAll('[data-js-only]').forEach((node) => node.removeAttribute('hidden'));
+    </script>
+  </body>
+</html>

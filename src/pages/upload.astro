@@ -1,0 +1,110 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { errorMessage, listMembers, saveReport } from '../lib/locker';
+import { FILE_ACCEPT, InputError, MAX_FILE_BYTES, readForm, REPORT_TYPES, text } from '../lib/validation';
+import type { Member } from '../lib/database';
+
+const { supabase, user } = Astro.locals;
+if (!supabase || !user) return Astro.redirect('/login/', 303);
+let error = '';
+let person = Astro.url.searchParams.get('person') ?? '';
+let date = '';
+let type = '';
+if (Astro.request.method === 'POST') {
+  try {
+    const form = await readForm(Astro.request, MAX_FILE_BYTES + 64 * 1024);
+    person = text(form, 'person');
+    date = text(form, 'date');
+    type = text(form, 'type');
+    const personId = await saveReport(supabase, user.id, form);
+    return Astro.redirect(`/reports/?person=${personId}&saved=1`, 303);
+  } catch (cause) {
+    error = errorMessage(cause);
+    Astro.response.status = cause instanceof InputError ? 400 : 503;
+  }
+}
+let members: Member[] | null = null;
+try {
+  members = await listMembers(supabase);
+} catch (cause) {
+  error = errorMessage(cause);
+  Astro.response.status = 503;
+}
+const fixed = members?.find((member) => member.id === person);
+const crumb = fixed?.name ?? 'All patients';
+---
+
+<Layout title="Upload a report" description="Add a private medical report with a person, date, and report type.">
+  <a class="lnk back" href={fixed ? `/reports/?person=${fixed.id}` : '/reports/'}>&larr; Back to reports</a>
+  <div class="head"><div><span class="crumb"><b>{crumb}</b> &rsaquo; Reports &rsaquo; New report</span><h1 class="title">New report</h1></div><span class="stamp">FORM 01</span></div>
+  {error && <p class="notice error" role="alert">{error} If you selected a file, please select it again before retrying.</p>}
+  {members && members.length === 0 && <p class="notice"><a href="/family/?add=1">Add a family member</a> before uploading your first report.</p>}
+  <form class="upload-form" method="post" action="/upload/" enctype="multipart/form-data" aria-label="Upload report">
+    <div class="sec first"><b>1</b><span>Patient</span></div>
+    {fixed ? (
+      <>
+        <input type="hidden" name="person" value={fixed.id} />
+        <div class="row" style="margin-bottom:0"><div class="fld"><div class="ln">{fixed.name}</div></div></div>
+        <p class="note tight">To file for someone else, pick their tab above.</p>
+      </>
+    ) : (
+      <div class="chks" role="radiogroup" aria-label="Family member">
+        {members?.map((member) => (
+          <label class="chk">
+            <input type="radio" name="person" value={member.id} checked={person === member.id} required />
+            <span class="cb"><svg class="mk" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M3 13 C6 15 8 18 10 21 C13 13 17 7 22 3"></path></svg></span>{member.name}
+          </label>
+        ))}
+      </div>
+    )}
+    <div class="sec"><b>2</b><span>Document</span></div>
+    <div class="box dash">
+      <label for="report-file"><small>Document</small></label>
+      <input class="ln typed" id="report-file" name="report" type="file" accept={FILE_ACCEPT} aria-describedby="file-help" required />
+    </div>
+    <p id="file-help" class="note tight">PDF or images (JPG, PNG, WebP, GIF, HEIC/HEIF). Maximum 10 MB per report. SVG and other file types are not accepted. HEIC previews depend on your browser; download the original if it cannot display it.</p>
+    <p id="file-error" class="field-error" role="alert" hidden></p>
+    <div class="sec"><b>3</b><span>Details</span></div>
+    <div class="row narrow" style="margin-bottom:6px">
+      <label class="box"><small>Report date</small><input class="ln typed" id="report-date" name="date" type="date" value={date} min="0001-01-01" max="9999-12-31" required /></label>
+    </div>
+    <div class="chks" role="radiogroup" aria-label="Report type">
+      {Object.entries(REPORT_TYPES).map(([value, label]) => (
+        <label class="chk">
+          <input type="radio" name="type" value={value} checked={type === value} required />
+          <span class="cb"><svg class="mk" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M3 13 C6 15 8 18 10 21 C13 13 17 7 22 3"></path></svg></span>{label}
+        </label>
+      ))}
+    </div>
+    <div class="acts" style="margin-top:22px"><button class="btn pri" type="submit" disabled={!members?.length}>Save to chart</button></div>
+    <p class="note">Only your signed-in account can access this report. Please upload records only when you have permission to store them.</p>
+  </form>
+  <script define:vars={{ maxBytes: MAX_FILE_BYTES }}>
+    // Convenience only: the server and the storage bucket enforce the real limits.
+    const allowed = { pdf: ['application/pdf'], jpg: ['image/jpeg'], jpeg: ['image/jpeg'], png: ['image/png'], webp: ['image/webp'], gif: ['image/gif'], heic: ['image/heic', 'image/heif', 'application/octet-stream'], heif: ['image/heic', 'image/heif', 'application/octet-stream'] };
+    const input = document.getElementById('report-file');
+    const message = document.getElementById('file-error');
+    function check() {
+      const file = input.files && input.files[0];
+      let problem = '';
+      if (file) {
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (!allowed[ext] || (file.type && !allowed[ext].includes(file.type))) problem = 'Only PDF, JPG, PNG, WebP, GIF or HEIC/HEIF files are accepted.';
+        else if (file.size > maxBytes) problem = 'This file is larger than 10 MB. Please choose a smaller file.';
+        else if (file.size === 0) problem = 'This file is empty.';
+      }
+      input.setCustomValidity(problem);
+      input.setAttribute('aria-invalid', problem ? 'true' : 'false');
+      message.textContent = problem;
+      message.hidden = !problem;
+      return !problem;
+    }
+    input.addEventListener('change', check);
+    input.form.addEventListener('submit', (event) => {
+      if (!check()) {
+        event.preventDefault();
+        input.reportValidity();
+      }
+    });
+  </script>
+</Layout>

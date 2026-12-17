@@ -1,0 +1,24 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Setup" description="Connect a separate Supabase project to your family medical locker.">
+  <div class="head"><div><span class="crumb"><b>Setup</b> &rsaquo; Before your first report</span><h1 class="title">Connect your private locker.</h1></div><span class="stamp">FORM 00</span></div>
+  <p class="notice" role="status">{Astro.locals.supabase ? 'Supabase URL and key are configured. Complete the database and authentication steps below before uploading.' : 'Supabase configuration is missing or invalid. Your data is not being stored.'}</p>
+  <div class="prose">
+    <div class="sec first"><b>1</b><span>One-time Supabase setup</span></div>
+    <ol>
+      <li>Create a separate Free project in the Supabase dashboard. Keep its database password private.</li>
+      <li>In SQL Editor, run the migration files in order: <code>202612110001_locker.sql</code>, <code>202612150001_manage.sql</code>, and <code>202612150002_heic.sql</code>. Run each once. They create the tables/private file bucket, add owner-only editing and deletion, then allow HEIC/HEIF files.</li>
+      <li>Copy <code>.env.example</code> to <code>.env</code>. Set <code>PUBLIC_SUPABASE_URL</code> and <code>PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> from the project's Connect/API settings. Never use a secret or service-role key.</li>
+      <li>In Authentication &rarr; URL Configuration, set Site URL to your local app URL and allow <code>http://localhost:4321/auth/callback/</code> and <code>http://127.0.0.1:4321/auth/callback/</code> as Redirect URLs. Use your actual port if different.</li>
+      <li>Keep the Email provider enabled. Configure email delivery for real users; Supabase's default email service is rate limited. The default confirmation email works with the same-browser sign-up flow.</li>
+      <li>Restart the Astro server after changing the environment. Create an account and confirm your email in the same browser, then add a family member and upload a dummy report.</li>
+    </ol>
+    <div class="acts"><a class="btn pri" href="/login/">Go to account</a></div>
+    <div class="sec"><b>2</b><span>Privacy and operation</span></div>
+    <p>Records are owned by one account, with access enforced by Supabase row-level policies. Files are stored in a private bucket and served through authenticated routes. Only PDF, JPG, PNG, WebP, GIF, HEIC, and HEIF files up to 10 MB are accepted.</p>
+    <p>File signatures are checked on the server, but this is not malware scanning. Use trusted documents only. Don't upload real medical records until you've assessed consent, applicable privacy regulations, backups, retention, and account recovery. The Free tier alone is not a compliance guarantee.</p>
+    <p>Reports can be edited or deleted by their owner. Family members with reports cannot be removed until those reports are deleted. Sharing accounts is not supported. If an upload is interrupted, check Reports before retrying. An administrator may need to remove an unlinked file from Storage.</p>
+  </div>
+</Layout>

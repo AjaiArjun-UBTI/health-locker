@@ -1,0 +1,163 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { addMember, deleteMember, errorMessage, listMembers, listReports, renameMember } from '../lib/locker';
+import { InputError, isUuid, memberName, readForm, REPORT_TYPES, text } from '../lib/validation';
+import type { Member, Report } from '../lib/database';
+
+const { supabase, user } = Astro.locals;
+if (!supabase || !user) return Astro.redirect('/login/', 303);
+const personId = Astro.url.searchParams.get('person') ?? '';
+let error = '';
+let name = '';
+if (Astro.request.method === 'POST') {
+  try {
+    const form = await readForm(Astro.request);
+    const intent = text(form, 'intent');
+    if (intent === 'rename' || intent === 'delete') {
+      const id = text(form, 'id');
+      if (!isUuid(id)) throw new InputError('Choose a valid family member.');
+      if (intent === 'rename') {
+        await renameMember(supabase, id, memberName(text(form, 'name')));
+        return Astro.redirect(`/family/?person=${id}&renamed=1`, 303);
+      }
+      await deleteMember(supabase, id);
+      return Astro.redirect('/family/?removed=1', 303);
+    }
+    name = text(form, 'name');
+    await addMember(supabase, user.id, memberName(name));
+    return Astro.redirect('/family/?added=1', 303);
+  } catch (cause) {
+    error = errorMessage(cause);
+    Astro.response.status = cause instanceof InputError ? 400 : 503;
+  }
+}
+let members: Member[] | null = null;
+let reports: Report[] = [];
+try {
+  members = await listMembers(supabase);
+  reports = await listReports(supabase, {});
+} catch (cause) {
+  error = errorMessage(cause);
+  Astro.response.status = 503;
+}
+const params = Astro.url.searchParams;
+const adding = params.has('add');
+const selected = members?.find((member) => member.id === personId);
+if (personId && members && !selected && !error) {
+  error = 'This family member was not found in your locker.';
+  Astro.response.status = 404;
+}
+const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
+const fmt = (date: string) => dateFormat.format(new Date(`${date}T00:00:00Z`));
+const names = new Map((members ?? []).map((member) => [member.id, member.name]));
+const forMember = (id: string) => reports.filter((report) => report.person_id === id);
+const tally = (id: string) =>
+  Object.entries(REPORT_TYPES)
+    .map(([value, label]) => [label, forMember(id).filter((report) => report.report_type === value).length] as const)
+    .filter(([, count]) => count)
+    .map(([label, count]) => `${count} ${label.toLowerCase()}`)
+    .join(' · ') || 'no reports';
+const lastOf = (id: string) => forMember(id)[0]?.report_date;
+const recent = (selected ? forMember(selected.id) : reports).slice(0, 3);
+---
+
+<Layout title="Family overview" description="Keep medical reports organised by family member.">
+  {error && <p class="notice error" role="alert">{error}</p>}
+  {params.get('added') === '1' && !error && <p class="notice success" role="status">Family member added.</p>}
+  {params.get('renamed') === '1' && !error && <p class="notice success" role="status">Family member renamed.</p>}
+  {params.get('removed') === '1' && !error && <p class="notice success" role="status">Family member removed.</p>}
+
+  {adding ? (
+    <>
+      <div class="head"><div><span class="crumb"><b>New patient</b> &rsaquo; Overview</span><h1 class="title">Add a person</h1></div><span class="stamp">FORM 00</span></div>
+      <form method="post" action="/family/?add=1" aria-label="Add family member">
+        <div class="row">
+          <label class="fld"><small>Full name</small><input class="ln" id="member-name" name="name" value={name} maxlength="80" autocomplete="off" placeholder="Write a name here" required /></label>
+        </div>
+        <div class="acts"><button class="btn pri" type="submit">Add to chart</button></div>
+      </form>
+      <p class="note">Names must be unique within your account.</p>
+    </>
+  ) : selected ? (
+    <>
+      <div class="head"><div><span class="crumb"><b>{selected.name}</b> &rsaquo; Overview</span><h1 class="title">Patient chart</h1></div><span class="stamp">ACTIVE</span></div>
+      <div class="row narrow">
+        <div class="fld"><small>Full name</small><div class="ln">{selected.name}</div></div>
+        <div class="fld"><small>Chart opened</small><div class="ln">{fmt(selected.created_at.slice(0, 10))}</div></div>
+        <div class="fld"><small>Reports on file</small><div class="ln">{forMember(selected.id).length}</div></div>
+        <div class="fld"><small>Last report</small><div class="ln">{lastOf(selected.id) ? fmt(lastOf(selected.id)!) : 'none yet'}</div></div>
+      </div>
+      <div class="sec first"><b>1</b><span>On file by type</span></div>
+      <div class="stats">
+        {Object.entries(REPORT_TYPES).map(([value, label]) => (
+          <div class="box stat"><small>{label}</small><b>{forMember(selected.id).filter((report) => report.report_type === value).length}</b></div>
+        ))}
+      </div>
+      <div class="sec"><b>2</b><span>Recently filed</span></div>
+      {recent.length === 0 && <p class="note tight">No reports filed for {selected.name} yet.</p>}
+      {recent.map((report) => (
+        <div class="doc">
+          <span class="d">{fmt(report.report_date)}</span>
+          <span><b>{report.file_name}</b><em>{REPORT_TYPES[report.report_type]}</em></span>
+          <a class="lnk" href={`/reports/${report.id}/open/`} target="_blank" rel="noopener noreferrer">Open <span class="sr">(new tab)</span></a>
+        </div>
+      ))}
+      <div class="acts" style="margin-top:20px">
+        <a class="btn pri" href={`/upload/?person=${selected.id}`}>+ New report</a>
+        <a class="btn" href={`/reports/?person=${selected.id}`}>All reports</a>
+      </div>
+      <form class="renamer" method="post" action={`/family/?person=${selected.id}`} aria-label={`Rename ${selected.name}`}>
+        <input type="hidden" name="intent" value="rename" />
+        <input type="hidden" name="id" value={selected.id} />
+        <label class="fld"><small>Rename</small><input class="ln typed" id={`name-${selected.id}`} name="name" value={selected.name} maxlength="80" autocomplete="off" required /></label>
+        <button class="btn" type="submit">Save name</button>
+      </form>
+      <form class="acts" method="post" action={`/family/?person=${selected.id}`} aria-label={`Remove ${selected.name}`} onsubmit="return confirm('Remove this family member? This only works once they have no reports.')">
+        <input type="hidden" name="intent" value="delete" />
+        <input type="hidden" name="id" value={selected.id} />
+        <button class="btn dng" type="submit">Remove from chart</button>
+      </form>
+      <p class="note">Names must be unique within your account. A person can only be removed once they have no reports.</p>
+    </>
+  ) : (
+    <>
+      <div class="head"><div><span class="crumb"><b>All patients</b> &rsaquo; Overview</span><h1 class="title">Family overview</h1></div><span class="stamp">{members?.length ?? 0} {members?.length === 1 ? 'CHART' : 'CHARTS'}</span></div>
+      {members && members.length === 0 && (
+        <section aria-labelledby="family-empty">
+          <h2 class="eyebrow" id="family-empty">No family members yet</h2>
+          <p>Add your first family member, then file a report for them.</p>
+          <div class="acts"><a class="btn pri" href="/family/?add=1">+ Add person</a></div>
+        </section>
+      )}
+      {members && members.length > 0 && (
+        <>
+          <div class="stats">
+            <div class="box stat"><small>Patients</small><b>{members.length}</b></div>
+            <div class="box stat"><small>Reports on file</small><b>{reports.length}</b></div>
+            <div class="box stat"><small>Latest filing</small><b class="sm">{reports[0] ? fmt(reports[0].report_date) : 'none yet'}</b></div>
+          </div>
+          <div class="sec"><b>1</b><span>Charts</span></div>
+          {members.map((member) => (
+            <div class="doc">
+              <span class="d">{fmt(member.created_at.slice(0, 10))}</span>
+              <span><b>{member.name}</b><em>{forMember(member.id).length} reports · last filed {lastOf(member.id) ? fmt(lastOf(member.id)!) : 'none yet'} · {tally(member.id)}</em></span>
+              <span class="lnks">
+                <a class="lnk" href={`/family/?person=${member.id}`} aria-label={`Open chart for ${member.name}`}>Open chart</a>
+                <a class="lnk" href={`/upload/?person=${member.id}`} aria-label={`New report for ${member.name}`}>New report</a>
+              </span>
+            </div>
+          ))}
+          <div class="sec"><b>2</b><span>Recently filed</span></div>
+          {recent.length === 0 && <p class="note tight">Nothing filed yet.</p>}
+          {recent.map((report) => (
+            <div class="doc">
+              <span class="d">{fmt(report.report_date)}</span>
+              <span><b>{report.file_name}</b><em>{REPORT_TYPES[report.report_type]} · {names.get(report.person_id)}</em></span>
+              <a class="lnk" href={`/reports/${report.id}/open/`} target="_blank" rel="noopener noreferrer">Open <span class="sr">(new tab)</span></a>
+            </div>
+          ))}
+        </>
+      )}
+    </>
+  )}
+</Layout>

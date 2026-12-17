@@ -1,0 +1,100 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { errorMessage, listMembers, listReports } from '../lib/locker';
+import { InputError, isoDate, isUuid, REPORT_TYPES } from '../lib/validation';
+import type { Member, Report } from '../lib/database';
+
+const { supabase, user } = Astro.locals;
+if (!supabase || !user) return Astro.redirect('/login/', 303);
+const person = Astro.url.searchParams.get('person') ?? '';
+const type = Astro.url.searchParams.get('type') ?? '';
+const from = Astro.url.searchParams.get('from') ?? '';
+const to = Astro.url.searchParams.get('to') ?? '';
+const filtered = Boolean(type || from || to);
+let error = '';
+let members: Member[] = [];
+let reports: Report[] | null = null;
+try {
+  if (person && !isUuid(person)) throw new InputError('Choose a valid family member.');
+  if (type && !(type in REPORT_TYPES)) throw new InputError('Choose a valid report type.');
+  if ((from && !isoDate(from)) || (to && !isoDate(to))) throw new InputError('Enter valid filter dates.');
+  if (from && to && from > to) throw new InputError('The "from" date must not be after the "to" date.');
+  members = await listMembers(supabase);
+  if (person && !members.some((member) => member.id === person)) {
+    throw new InputError('This family member was not found in your locker.');
+  }
+  reports = await listReports(supabase, {
+    personId: person || undefined,
+    type: (type || undefined) as keyof typeof REPORT_TYPES | undefined,
+    from: from || undefined,
+    to: to || undefined,
+  });
+} catch (cause) {
+  error = errorMessage(cause);
+  Astro.response.status = cause instanceof InputError ? 400 : 503;
+}
+const names = new Map(members.map((member) => [member.id, member.name]));
+const who = person ? names.get(person) ?? 'Patient' : 'All patients';
+const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
+const newReport = person ? `/upload/?person=${person}` : '/upload/';
+const clearHref = person ? `/reports/?person=${person}` : '/reports/';
+---
+
+<Layout title="Reports" description="Your family's prescriptions, lab reports, and medical documents.">
+  <div class="head">
+    <div><span class="crumb"><b>{who}</b> &rsaquo; Reports</span><h1 class="title">Reports</h1></div>
+    <div class="hact">
+      <a class="btn pri" href={newReport}>+ New report</a>
+      <span class="stamp">{reports?.length ?? 0} ON FILE</span>
+    </div>
+  </div>
+  {error && <p class="notice error" role="alert">{error} <a href="/reports/">Reload all reports</a></p>}
+  {Astro.url.searchParams.get('saved') === '1' && !error && <p class="notice success" role="status">Report saved to your private locker.</p>}
+  {Astro.url.searchParams.get('deleted') === '1' && !error && <p class="notice success" role="status">Report deleted.</p>}
+  {Astro.url.searchParams.get('updated') === '1' && !error && <p class="notice success" role="status">Report updated.</p>}
+  <form method="get" action="/reports/" aria-label="Filter reports">
+    {person && <input type="hidden" name="person" value={person} />}
+    <div class="filters">
+      <label class="fld"><small>Type</small>
+        <select class="ln typed" id="type-filter" name="type">
+          <option value="">Any type</option>
+          {Object.entries(REPORT_TYPES).map(([value, label]) => <option value={value} selected={type === value}>{label}</option>)}
+        </select>
+      </label>
+      <label class="fld"><small>From</small><input class="ln typed" id="from-filter" name="from" type="date" value={from} min="0001-01-01" max="9999-12-31" /></label>
+      <label class="fld"><small>To</small><input class="ln typed" id="to-filter" name="to" type="date" value={to} min="0001-01-01" max="9999-12-31" /></label>
+    </div>
+    <div class="filter-acts">
+      <button class="btn" type="submit">Show reports</button>
+      {filtered && <a class="lnk" href={clearHref}>Clear filters</a>}
+    </div>
+  </form>
+  {reports && reports.length === 0 && (
+    <section aria-labelledby="reports-empty">
+      <h2 class="eyebrow" id="reports-empty">No reports yet</h2>
+      <p class="note tight">{filtered ? 'No reports match these filters.' : `No reports filed for ${who === 'All patients' ? 'anyone' : who} yet. Use + New report to add the first one.`}</p>
+      {!members.length && <div class="acts"><a class="btn" href="/family/?add=1">Add a family member first</a></div>}
+    </section>
+  )}
+  {reports && reports.length > 0 && (
+    <section aria-label="Report list">
+      {reports.map((report) => (
+        <div class="doc">
+          <span class="d"><time datetime={report.report_date}>{dateFormat.format(new Date(`${report.report_date}T00:00:00Z`))}</time></span>
+          <span>
+            <b>{report.file_name}</b>
+            <em>{REPORT_TYPES[report.report_type]} · {names.get(report.person_id)} · {(report.file_size / 1024 / 1024).toFixed(2)} MB</em>
+          </span>
+          <span class="lnks">
+            <a class="lnk" href={`/reports/${report.id}/open/`} target="_blank" rel="noopener noreferrer" aria-label={`Open ${report.file_name} (new tab)`}>Open</a>
+            <a class="lnk" href={`/reports/${report.id}/download/`} aria-label={`Download ${report.file_name}`}>Download</a>
+            <a class="lnk" href={`/reports/${report.id}/edit/`} aria-label={`Edit details of ${report.file_name}`}>Edit</a>
+            <form class="inline" method="post" action={`/reports/${report.id}/delete/`} onsubmit="return confirm('Delete this report permanently?')">
+              <button class="lnk dng" type="submit" aria-label={`Delete ${report.file_name}`}>Delete</button>
+            </form>
+          </span>
+        </div>
+      ))}
+    </section>
+  )}
+</Layout>

@@ -1,0 +1,86 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { errorMessage } from '../lib/locker';
+import { InputError, readForm, text } from '../lib/validation';
+
+const { supabase, user } = Astro.locals;
+let error = Astro.url.searchParams.get('error') === 'confirmation'
+  ? 'The confirmation link is invalid or expired. Sign in if already confirmed, or sign up again to request a new link.'
+  : '';
+let message = '';
+let email = '';
+if (Astro.request.method === 'POST' && !user) {
+  try {
+    if (!supabase) throw new InputError('Connect Supabase before signing in. Follow the setup link below.');
+    const form = await readForm(Astro.request);
+    email = text(form, 'email');
+    const password = form.get('password');
+    const action = text(form, 'action');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new InputError('Enter a valid email address.');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      throw new InputError('Use a password between 8 and 128 characters.');
+    }
+    if (action === 'signup') {
+      const { data, error: authError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: new URL('/auth/callback/', Astro.url.origin).href },
+      });
+      if (authError) throw new InputError('Account creation failed. Check your password requirements or email rate limit in Supabase, then try again.');
+      if (data.session) return Astro.redirect('/family/', 303);
+      message = 'Check your email to confirm your account, then sign in. Open the confirmation link in this same browser.';
+    } else if (action === 'signin') {
+      const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
+      if (authError) throw new InputError('Sign-in failed. Check your email and password, confirm your email if needed, or try again after the rate limit resets.');
+      return Astro.redirect('/family/', 303);
+    } else {
+      throw new InputError('Choose Sign in or Create account.');
+    }
+  } catch (cause) {
+    error = errorMessage(cause);
+    Astro.response.status = cause instanceof InputError ? 400 : 503;
+  }
+}
+const today = new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date());
+const displayName = String(user?.user_metadata?.display_name || user?.email?.split('@')[0] || '');
+const mark = 'M3 13 C6 15 8 18 10 21 C13 13 17 7 22 3';
+---
+
+<Layout title="Account" description="Sign in to your private family medical locker.">
+  <div class="head"><div><span class="crumb"><b>Account</b></span><h1 class="title">{user ? 'Preferences' : 'Welcome to your locker'}</h1></div><span class="stamp">PRIVATE</span></div>
+  {error && <p class="notice error" role="alert">{error}</p>}
+  {message && <p class="notice success" role="status">{message}</p>}
+  {user ? (
+    <>
+      <div class="row">
+        <div class="fld"><small>Email</small><div class="ln">{user.email}</div></div>
+        <div class="fld"><small>Display name</small><div class="ln">{displayName}</div></div>
+      </div>
+      <div class="sec"><b>A</b><span>Appearance</span></div>
+      <div class="chks" data-js-only hidden>
+        <button class="chk" type="button" data-theme-set="light" aria-pressed="true"><span class="cb"><svg class="mk" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d={mark}></path></svg></span>Light</button>
+        <button class="chk" type="button" data-theme-set="dark" aria-pressed="false"><span class="cb"><svg class="mk" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d={mark}></path></svg></span>Dark</button>
+      </div>
+      <div class="row" style="margin-top:26px">
+        <div class="fld"><small>Signed</small><div class="ln">{displayName}</div></div>
+        <div class="fld"><small>Date</small><div class="ln">{today}</div></div>
+      </div>
+      <form class="acts" method="post" action="/auth/signout/"><button class="btn" type="submit">Sign out</button></form>
+    </>
+  ) : (
+    <>
+      {!supabase && <p class="notice">Supabase isn't configured yet. <a href="/setup/">Complete the setup first.</a></p>}
+      <form method="post" action="/login/" aria-label="Account sign in or registration">
+        <div class="row">
+          <label class="fld"><small>Email</small><input class="ln typed" id="email" name="email" type="email" value={email} autocomplete="email" maxlength="254" required /></label>
+          <label class="fld"><small>Password</small><input class="ln typed" id="password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" aria-describedby="password-help" required /></label>
+        </div>
+        <p id="password-help" class="note tight">8 to 128 characters. For a new account, choose a unique password. Each account has its own separate family locker.</p>
+        <div class="acts" style="margin-top:18px">
+          <button class="btn pri" type="submit" name="action" value="signin" disabled={!supabase}>Sign in</button>
+          <button class="btn" type="submit" name="action" value="signup" disabled={!supabase}>Create account</button>
+        </div>
+      </form>
+    </>
+  )}
+</Layout>
